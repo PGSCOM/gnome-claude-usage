@@ -48,7 +48,7 @@ Then log out and back in.
 
 ## How it works
 
-By default the extension makes no network requests and never reads your credentials. It watches two local files and shows whichever was updated most recently:
+By default the extension makes no network requests and never reads your credentials. It watches two local files and shows the most recent value it finds for each limit:
 
 | Source | File | Updated |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ Only GNOME 50 is tested. To try another version, add it to `shell-version` in `c
 
 ## Troubleshooting
 
-The indicator shows `–` until one of the two files exists. Send a prompt in a terminal `claude` session, or wait for Claude Desktop's next check.
+The indicator shows `–` until one of the two files exists. Send a prompt in a terminal `claude` session, or wait for Claude Desktop's next check. Some Claude Desktop versions write samples without usage in them; if it stays at `–`, turn on API polling.
 
 Extension errors end up in the journal:
 
