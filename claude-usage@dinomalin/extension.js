@@ -10,6 +10,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import {
+    WINDOWS, effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
+} from './usage.js';
+
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Soup.Session.prototype, 'send_and_read_async');
 
@@ -18,67 +22,6 @@ const TRACK_WIDTH = 260;
 const WARNING_PERCENT = 75;
 const CRITICAL_PERCENT = 90;
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-
-const WINDOWS = [
-    {key: 'five_hour', title: 'Session (5h)', inBar: true},
-    {key: 'seven_day', title: 'Weekly (7d)', inBar: true},
-];
-
-function parseReset(value) {
-    if (value === null || value === undefined)
-        return null;
-    if (typeof value === 'number')
-        return value < 1e12 ? value * 1000 : value;
-    const parsed = Date.parse(value);
-    return Number.isNaN(parsed) ? null : parsed;
-}
-
-function normalizeWindows(raw) {
-    const windows = {};
-    for (const {key} of WINDOWS) {
-        const w = raw?.[key];
-        if (!w)
-            continue;
-        const percent = w.used_percentage ?? w.utilization;
-        if (percent === null || percent === undefined)
-            continue;
-        windows[key] = {percent: Number(percent), resetsAt: parseReset(w.resets_at)};
-    }
-    return windows;
-}
-
-function parseStatusline(data) {
-    return {
-        updatedAt: parseReset(data.updated_at) ?? Date.now(),
-        windows: normalizeWindows(data.rate_limits),
-    };
-}
-
-function parseApiUsage(data) {
-    return {
-        updatedAt: Date.now(),
-        windows: normalizeWindows(data),
-    };
-}
-
-function parseDesktopHistory(data) {
-    const sample = data.samples?.at(-1);
-    if (!sample?.u)
-        return null;
-    return {
-        updatedAt: sample.t,
-        windows: normalizeWindows({
-            five_hour: {used_percentage: sample.u.fh},
-            seven_day: {used_percentage: sample.u.sd},
-        }),
-    };
-}
-
-function effectivePercent(window, now) {
-    if (window.resetsAt !== null && window.resetsAt <= now)
-        return 0;
-    return window.percent;
-}
 
 function severityClass(percent) {
     if (percent >= CRITICAL_PERCENT)
@@ -186,17 +129,15 @@ class UsageIndicator extends PanelMenu.Button {
 
         const parts = [];
         let worst = 0;
-        for (const {key, inBar} of WINDOWS) {
+        for (const {key} of WINDOWS) {
             const window = windows[key];
             this._rows[key].visible = Boolean(window);
             if (!window)
                 continue;
             this._rows[key].update(window, now);
             const percent = effectivePercent(window, now);
-            if (inBar) {
-                parts.push(`${Math.round(percent)}%`);
-                worst = Math.max(worst, percent);
-            }
+            parts.push(`${Math.round(percent)}%`);
+            worst = Math.max(worst, percent);
         }
 
         this._label.text = parts.length ? parts.join(' · ') : '–';
@@ -332,29 +273,10 @@ export default class ClaudeUsageExtension extends Extension {
         this._render();
     }
 
-    _latest() {
-        const snapshots = Object.values(this._snapshots)
-            .filter(Boolean)
-            .sort((a, b) => b.updatedAt - a.updatedAt);
-        if (!snapshots.length)
-            return null;
-
-        const [freshest] = snapshots;
-        const now = Date.now();
-        const windows = {};
-        for (const [key, window] of Object.entries(freshest.windows)) {
-            const resetsAt = window.resetsAt ?? snapshots
-                .map(snapshot => snapshot.windows[key]?.resetsAt)
-                .find(value => value && value > now) ?? null;
-            windows[key] = {...window, resetsAt};
-        }
-        return {...freshest, windows};
-    }
-
     _render() {
         if (!this._indicator)
             return;
-        const latest = this._latest();
+        const latest = mergeSnapshots(Object.values(this._snapshots));
         const status = latest
             ? `Updated ${formatDuration(Date.now() - latest.updatedAt)} ago`
             : 'No usage data yet';
