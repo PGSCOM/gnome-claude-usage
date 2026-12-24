@@ -4,7 +4,7 @@ A GNOME Shell extension that shows your Claude plan usage in the top bar.
 
 ![Claude usage in the GNOME top bar](docs/topbar.png)
 
-The first number is your current 5-hour session, the second is your weekly limit. The percentages turn yellow at 75% and red at 90%. Click the indicator to see progress bars and when each limit resets. The indicator dims when the data is more than 30 minutes old.
+The first number is your current 5-hour session, the second is your weekly limit. The percentages turn yellow at 75% and red at 90%. Click the indicator to see progress bars and when each limit resets. The tick on each bar marks how much of that period has passed: usage to its left means you are spending slower than time goes by. You can turn it off in **Settings**. The indicator dims when the data is more than 30 minutes old.
 
 > Unofficial project, not affiliated with or endorsed by Anthropic.
 

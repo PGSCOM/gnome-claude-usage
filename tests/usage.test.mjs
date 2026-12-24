@@ -1,7 +1,7 @@
 // Run with: node tests/usage.test.mjs
 import assert from 'node:assert/strict';
 import {
-    backoffSeconds, effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
+    backoffSeconds, effectivePercent, elapsedTime, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
 } from '../claude-usage@dinomalin/usage.js';
 
 const now = Date.now();
@@ -41,6 +41,14 @@ const api = parseApiUsage({
 });
 assert.deepEqual(api.windows, {seven_day: {percent: 12.5, resetsAt: Date.UTC(2030, 0, 1)}});
 assert.equal(parseApiUsage({five_hour: {utilization: 1, resets_at: 'soon'}}).windows.five_hour.resetsAt, null);
+
+// The "now" marker needs a reset time that is ahead, within one window length.
+const elapsed = resetsAt => elapsedTime({percent: 1, resetsAt}, minutes(300), now);
+assert.equal(elapsed(now + minutes(64)), minutes(236));
+assert.equal(elapsed(now + minutes(300)), 0);
+assert.equal(elapsed(now + minutes(301)), null);
+assert.equal(elapsed(now), null);
+assert.equal(elapsed(null), null);
 
 assert.equal(backoffSeconds(120, 120, null), 240);
 assert.equal(backoffSeconds(3000, 120, '0'), 3600);

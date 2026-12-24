@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
   <schema id="org.gnome.shell.extensions.claude-usage" path="/org/gnome/shell/extensions/claude-usage/">
+    <key name="show-now" type="b">
+      <default>true</default>
+      <summary>Mark the current time on the usage bars</summary>
+    </key>
     <key name="api-polling" type="b">
       <default>false</default>
       <summary>Poll the Anthropic usage API</summary>

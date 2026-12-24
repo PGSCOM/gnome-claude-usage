@@ -4,6 +4,7 @@ import GObject from 'gi://GObject';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Soup from 'gi://Soup';
+import Cairo from 'cairo';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as BarLevel from 'resource:///org/gnome/shell/ui/barLevel.js';
@@ -12,7 +13,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    WINDOWS, backoffSeconds, effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
+    WINDOWS, backoffSeconds, effectivePercent, elapsedTime, mergeSnapshots, parseApiUsage, parseDesktopHistory,
+    parseStatusline,
 } from './usage.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
@@ -54,10 +56,52 @@ function formatReset(resetsAt, now) {
     return `resets ${date.format('%a %H:%M')}`;
 }
 
+function formatElapsed(elapsed, length) {
+    const day = 24 * 3600 * 1000;
+    if (length > day)
+        return `Now: day ${Math.floor(elapsed / day) + 1} of ${length / day}`;
+    return `Now: ${formatDuration(elapsed)} of ${length / 3600000}h`;
+}
+
+// The Shell's level bar plus a tick at the current point in time.
+const UsageBar = GObject.registerClass(
+class UsageBar extends BarLevel.BarLevel {
+    // Fraction of the window that has passed, or null for no tick.
+    setNow(now) {
+        this._now = now;
+        this.queue_repaint();
+    }
+
+    vfunc_repaint() {
+        super.vfunc_repaint();
+        if (this._now === null || this._now === undefined)
+            return;
+
+        const cr = this.get_context();
+        const [width, height] = this.get_surface_size();
+        const tick = this.get_theme_node().get_length('-claude-usage-now-width');
+        const fraction = this.get_text_direction() === Clutter.TextDirection.RTL ? 1 - this._now : this._now;
+        const x = tick / 2 + (width - tick) * fraction;
+        cr.setSourceColor(this.get_theme_node().get_foreground_color());
+        cr.setLineWidth(tick);
+        cr.setLineCap(Cairo.LineCap.ROUND);
+        cr.moveTo(x, tick / 2);
+        cr.lineTo(x, height - tick / 2);
+        cr.stroke();
+        cr.$dispose();
+    }
+
+    _getPreferredHeight() {
+        return this.get_theme_node().get_length('-claude-usage-now-height');
+    }
+});
+
 const UsageRow = GObject.registerClass(
 class UsageRow extends PopupMenu.PopupBaseMenuItem {
-    _init(title) {
+    _init({title, length}) {
         super._init({reactive: false, can_focus: false});
+
+        this._length = length;
 
         const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style_class: 'claude-usage-row', x_expand: true});
         const header = new St.BoxLayout({style_class: 'claude-usage-row-header'});
@@ -70,19 +114,45 @@ class UsageRow extends PopupMenu.PopupBaseMenuItem {
         header.add_child(this._title);
         header.add_child(this._detail);
 
-        this._bar = new BarLevel.BarLevel({style_class: 'claude-usage-bar', accessible_name: title, x_expand: true});
+        this._bar = new UsageBar({style_class: 'claude-usage-bar', accessible_name: title, x_expand: true});
 
         box.add_child(header);
         box.add_child(this._bar);
+
+        this._now = new St.Label({
+            style_class: 'claude-usage-now',
+            opacity: DIM_OPACITY,
+            x_align: Clutter.ActorAlign.START,
+        });
+        box.add_child(this._now);
+        for (const actor of [this._bar, this._now])
+            actor.connect('notify::allocation', () => this._placeNow());
+
         this.add_child(box);
     }
 
-    update(window, now) {
+    update(window, now, showNow) {
         const percent = effectivePercent(window, now);
         const reset = formatReset(window.resetsAt, now);
         this._detail.text = reset ? `${Math.round(percent)}% · ${reset}` : `${Math.round(percent)}%`;
         this._bar.value = percent / 100;
         this._bar.style_class = ['claude-usage-bar', severityClass(percent)].filter(Boolean).join(' ');
+
+        const elapsed = showNow ? elapsedTime(window, this._length, now) : null;
+        this._fraction = elapsed === null ? null : elapsed / this._length;
+        this._bar.setNow(this._fraction);
+        this._now.visible = elapsed !== null;
+        if (elapsed !== null)
+            this._now.text = formatElapsed(elapsed, this._length);
+        this._placeNow();
+    }
+
+    // Centers the caption under the tick without leaving the bar.
+    _placeNow() {
+        const barWidth = this._bar.allocation.get_width();
+        const width = this._now.allocation.get_width();
+        const offset = Math.round(Math.max(0, Math.min(barWidth * (this._fraction ?? 0) - width / 2, barWidth - width)));
+        this._now.translation_x = this.get_text_direction() === Clutter.TextDirection.RTL ? -offset : offset;
     }
 });
 
@@ -105,9 +175,18 @@ class UsageIndicator extends PanelMenu.Button {
         this._box.add_child(this._label);
         this.add_child(this._box);
 
+        // The panel can stay dark in the light style (as on Ubuntu), so go by its text color.
+        this.connect('style-changed', () => {
+            const {red, green, blue} = this.get_theme_node().get_foreground_color();
+            if (red + green + blue < 3 * 128)
+                this._box.add_style_class_name('claude-usage-on-light');
+            else
+                this._box.remove_style_class_name('claude-usage-on-light');
+        });
+
         this._rows = {};
-        for (const {key, title} of WINDOWS) {
-            const row = new UsageRow(title);
+        for (const {key, title, length} of WINDOWS) {
+            const row = new UsageRow({title, length});
             row.visible = false;
             this._rows[key] = row;
             this.menu.addMenuItem(row);
@@ -121,7 +200,7 @@ class UsageIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._status);
     }
 
-    render(snapshot, statusText) {
+    render(snapshot, statusText, showNow) {
         const now = Date.now();
         const windows = snapshot?.windows ?? {};
 
@@ -132,7 +211,7 @@ class UsageIndicator extends PanelMenu.Button {
             this._rows[key].visible = Boolean(window);
             if (!window)
                 continue;
-            this._rows[key].update(window, now);
+            this._rows[key].update(window, now, showNow);
             const percent = effectivePercent(window, now);
             parts.push(`${Math.round(percent)}%`);
             worst = Math.max(worst, percent);
@@ -181,6 +260,7 @@ export default class ClaudeUsageExtension extends Extension {
 
         this._settings = this.getSettings();
         this._settings.connectObject(
+            'changed::show-now', () => this._render(),
             'changed::api-polling', () => this._restartPolling(),
             'changed::api-interval', () => {
                 // While backing off or fetching, the next schedule picks it up.
@@ -316,7 +396,8 @@ export default class ClaudeUsageExtension extends Extension {
             status = `Updated ${formatDuration(Date.now() - latest.updatedAt)} ago`;
         else if (!this._settings.get_boolean('api-polling'))
             status += '\nYou can turn on API polling in Settings';
-        this._indicator.render(latest, this._apiError ? `${status}\nAPI: ${this._apiError}` : status);
+        this._indicator.render(latest, this._apiError ? `${status}\nAPI: ${this._apiError}` : status,
+            this._settings.get_boolean('show-now'));
     }
 
     _watch(dir, basename, source, parse) {

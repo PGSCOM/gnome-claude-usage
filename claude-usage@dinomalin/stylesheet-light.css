@@ -5,11 +5,3 @@
 .claude-usage-status {
   color: #222222;
 }
-
-.claude-usage-label.claude-usage-warning {
-  color: #7a4f00;
-}
-
-.claude-usage-label.claude-usage-critical {
-  color: #a51d2d;
-}
