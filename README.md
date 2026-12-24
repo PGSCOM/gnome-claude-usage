@@ -10,7 +10,7 @@ The first number is your current 5-hour session, the second is your weekly limit
 
 ## Requirements
 
-- GNOME Shell 50
+- GNOME Shell 50 or 51
 - `jq`
 - Claude Desktop and/or Claude Code, signed in with a Claude subscription
 
@@ -86,7 +86,7 @@ your-existing-statusline-command <<<"$input"
 
 ## Other GNOME versions
 
-Only GNOME 50 is tested. To try another version, add it to `shell-version` in `claude-usage@dinomalin/metadata.json` before running `./install.sh`.
+GNOME 50 and 51 are declared as supported, but only 50 is tested. To try another version, add it to `shell-version` in `claude-usage@dinomalin/metadata.json` before running `./install.sh`.
 
 ## Troubleshooting
 

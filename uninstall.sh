@@ -16,8 +16,10 @@ if ! gnome-extensions disable "$uuid" 2>/dev/null; then
 fi
 
 if [ -f "$settings" ] && [[ "$(jq -r '.statusLine.command // empty' "$settings")" == *claude-usage-statusline ]]; then
-  tmp="$(mktemp)"
+  settings="$(readlink -f "$settings")"
+  tmp="$(mktemp "$settings.XXXXXX")"
   jq 'del(.statusLine)' "$settings" >"$tmp"
+  chmod --reference="$settings" "$tmp"
   mv "$tmp" "$settings"
   echo "Removed the Claude Code status line from $settings"
 fi

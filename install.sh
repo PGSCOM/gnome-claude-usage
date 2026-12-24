@@ -24,12 +24,25 @@ echo "Installed status line script to $script"
 
 mkdir -p "$(dirname "$settings")"
 [ -f "$settings" ] || echo '{}' >"$settings"
+settings="$(readlink -f "$settings")"
+
+edit_settings() {
+  local tmp
+  tmp="$(mktemp "$settings.XXXXXX")"
+  jq "$@" "$settings" >"$tmp"
+  chmod --reference="$settings" "$tmp"
+  mv "$tmp" "$settings"
+}
+
 current="$(jq -r '.statusLine.command // empty' "$settings")"
 if [ -z "$current" ]; then
-  tmp="$(mktemp)"
-  jq --arg cmd "$script" '.statusLine = {type: "command", command: $cmd, refreshInterval: 60}' "$settings" >"$tmp"
-  mv "$tmp" "$settings"
+  edit_settings --arg cmd "$script" '.statusLine = {type: "command", command: $cmd}'
   echo "Configured the Claude Code status line in $settings"
+elif [ "$current" = "$script" ]; then
+  # Older versions set a refresh interval, which made idle sessions stamp old limits as new.
+  if jq -e '.statusLine.refreshInterval == 60' "$settings" >/dev/null; then
+    edit_settings 'del(.statusLine.refreshInterval)'
+  fi
 elif [[ "$current" != *claude-usage-statusline* ]]; then
   echo "You already have a Claude Code status line ($current), left untouched."
   echo "See the README to feed it into claude-usage-statusline."
