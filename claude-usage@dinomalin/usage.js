@@ -83,3 +83,10 @@ export function mergeSnapshots(snapshots) {
     }
     return {updatedAt: newestFirst[0].updatedAt, windows};
 }
+
+// Seconds until the next request after a failed one.
+export function backoffSeconds(previous, interval, retryAfter) {
+    const wait = Math.max(interval, Math.min(previous * 2, 3600));
+    const requested = Number(retryAfter);
+    return Number.isFinite(requested) ? Math.min(Math.max(wait, Math.ceil(requested)), 86400) : wait;
+}
