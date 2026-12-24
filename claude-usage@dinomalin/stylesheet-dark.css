@@ -1,0 +1,2 @@
+/* The Shell only reloads styles on a light/dark switch when both variants exist. */
+@import url("stylesheet.css");

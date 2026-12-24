@@ -6,6 +6,7 @@ import Clutter from 'gi://Clutter';
 import Soup from 'gi://Soup';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as BarLevel from 'resource:///org/gnome/shell/ui/barLevel.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -18,7 +19,8 @@ Gio._promisify(Gio.File.prototype, 'load_contents_async');
 Gio._promisify(Soup.Session.prototype, 'send_and_read_async');
 
 const TICK_SECONDS = 60;
-const TRACK_WIDTH = 260;
+const STALE_MS = 30 * 60 * 1000;
+const DIM_OPACITY = 166;
 const WARNING_PERCENT = 75;
 const CRITICAL_PERCENT = 90;
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
@@ -61,19 +63,17 @@ class UsageRow extends PopupMenu.PopupBaseMenuItem {
         const header = new St.BoxLayout({style_class: 'claude-usage-row-header'});
         this._title = new St.Label({text: title, style_class: 'claude-usage-row-title'});
         this._detail = new St.Label({
-            style_class: 'claude-usage-row-detail',
+            opacity: DIM_OPACITY,
             x_expand: true,
             x_align: Clutter.ActorAlign.END,
         });
         header.add_child(this._title);
         header.add_child(this._detail);
 
-        this._track = new St.Widget({style_class: 'claude-usage-track', width: TRACK_WIDTH});
-        this._fill = new St.Widget({style_class: 'claude-usage-fill', width: 0});
-        this._track.add_child(this._fill);
+        this._bar = new BarLevel.BarLevel({style_class: 'claude-usage-bar', accessible_name: title, x_expand: true});
 
         box.add_child(header);
-        box.add_child(this._track);
+        box.add_child(this._bar);
         this.add_child(box);
     }
 
@@ -81,11 +81,8 @@ class UsageRow extends PopupMenu.PopupBaseMenuItem {
         const percent = effectivePercent(window, now);
         const reset = formatReset(window.resetsAt, now);
         this._detail.text = reset ? `${Math.round(percent)}% · ${reset}` : `${Math.round(percent)}%`;
-        this._fill.width = Math.round(TRACK_WIDTH * Math.min(100, Math.max(0, percent)) / 100);
-        this._fill.style_class = 'claude-usage-fill';
-        const severity = severityClass(percent);
-        if (severity)
-            this._fill.add_style_class_name(severity);
+        this._bar.value = percent / 100;
+        this._bar.style_class = ['claude-usage-bar', severityClass(percent)].filter(Boolean).join(' ');
     }
 });
 
@@ -94,8 +91,8 @@ class UsageIndicator extends PanelMenu.Button {
     _init() {
         super._init(0.5, 'Claude Usage');
 
-        const box = new St.BoxLayout({style_class: 'claude-usage-box'});
-        box.add_child(new St.Label({
+        this._box = new St.BoxLayout({style_class: 'claude-usage-box'});
+        this._box.add_child(new St.Label({
             text: '✻',
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'claude-usage-logo',
@@ -105,8 +102,8 @@ class UsageIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
             style_class: 'claude-usage-label',
         });
-        box.add_child(this._label);
-        this.add_child(box);
+        this._box.add_child(this._label);
+        this.add_child(this._box);
 
         this._rows = {};
         for (const {key, title} of WINDOWS) {
@@ -120,6 +117,7 @@ class UsageIndicator extends PanelMenu.Button {
 
         this._status = new PopupMenu.PopupMenuItem('', {reactive: false, can_focus: false});
         this._status.label.style_class = 'claude-usage-status';
+        this._status.label.opacity = DIM_OPACITY;
         this.menu.addMenuItem(this._status);
     }
 
@@ -146,6 +144,7 @@ class UsageIndicator extends PanelMenu.Button {
         if (severity)
             this._label.add_style_class_name(severity);
 
+        this._box.opacity = snapshot && now - snapshot.updatedAt > STALE_MS ? DIM_OPACITY : 255;
         this._status.label.text = statusText;
     }
 });
@@ -160,6 +159,12 @@ export default class ClaudeUsageExtension extends Extension {
         this._apiError = null;
 
         this._indicator = new UsageIndicator();
+        this._refreshItem = this._indicator.menu.addAction('Refresh now', () => {
+            // No pending timer means a request is already in flight.
+            if (this._pollId)
+                this._fetchUsage();
+        });
+        this._indicator.menu.addAction('Settings', () => this.openPreferences());
         Main.panel.addToStatusArea(this.uuid, this._indicator);
 
         const desktopDir = GLib.build_filenamev([GLib.get_user_config_dir(), 'Claude']);
@@ -202,6 +207,7 @@ export default class ClaudeUsageExtension extends Extension {
         this._monitors = null;
         this._indicator?.destroy();
         this._indicator = null;
+        this._refreshItem = null;
         this._snapshots = null;
         this._apiError = null;
     }
@@ -210,7 +216,9 @@ export default class ClaudeUsageExtension extends Extension {
         this._stopPolling();
         this._snapshots.api = null;
         this._apiError = null;
-        if (this._settings.get_boolean('api-polling')) {
+        const enabled = this._settings.get_boolean('api-polling');
+        this._refreshItem.visible = enabled;
+        if (enabled) {
             this._session = new Soup.Session({user_agent: `gnome-claude-usage/${this.metadata.version}`, timeout: 30});
             this._fetchUsage();
         }
@@ -303,9 +311,11 @@ export default class ClaudeUsageExtension extends Extension {
         if (!this._indicator)
             return;
         const latest = mergeSnapshots(Object.values(this._snapshots));
-        const status = latest
-            ? `Updated ${formatDuration(Date.now() - latest.updatedAt)} ago`
-            : 'No usage data yet';
+        let status = 'No usage data yet';
+        if (latest)
+            status = `Updated ${formatDuration(Date.now() - latest.updatedAt)} ago`;
+        else if (!this._settings.get_boolean('api-polling'))
+            status += '\nYou can turn on API polling in Settings';
         this._indicator.render(latest, this._apiError ? `${status}\nAPI: ${this._apiError}` : status);
     }
 
