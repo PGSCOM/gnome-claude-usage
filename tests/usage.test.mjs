@@ -1,7 +1,7 @@
 // Run with: node tests/usage.test.mjs
 import assert from 'node:assert/strict';
 import {
-    effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
+    backoffSeconds, effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
 } from '../claude-usage@dinomalin/usage.js';
 
 const now = Date.now();
@@ -41,5 +41,10 @@ const api = parseApiUsage({
 });
 assert.deepEqual(api.windows, {seven_day: {percent: 12.5, resetsAt: Date.UTC(2030, 0, 1)}});
 assert.equal(parseApiUsage({five_hour: {utilization: 1, resets_at: 'soon'}}).windows.five_hour.resetsAt, null);
+
+assert.equal(backoffSeconds(120, 120, null), 240);
+assert.equal(backoffSeconds(3000, 120, '0'), 3600);
+assert.equal(backoffSeconds(120, 120, '900'), 900);
+assert.equal(backoffSeconds(120, 120, 'Wed, 21 Oct 2026 07:28:00 GMT'), 240);
 
 console.log('ok');

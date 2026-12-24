@@ -11,7 +11,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    WINDOWS, effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
+    WINDOWS, backoffSeconds, effectivePercent, mergeSnapshots, parseApiUsage, parseDesktopHistory, parseStatusline,
 } from './usage.js';
 
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
@@ -176,10 +176,14 @@ export default class ClaudeUsageExtension extends Extension {
 
         this._settings = this.getSettings();
         this._settings.connectObject(
-            'changed::api-polling', () => this._schedulePolling(),
-            'changed::api-interval', () => this._schedulePolling(),
+            'changed::api-polling', () => this._restartPolling(),
+            'changed::api-interval', () => {
+                // While backing off or fetching, the next schedule picks it up.
+                if (this._pollId && !this._apiError)
+                    this._scheduleFetch(this._settings.get_int('api-interval'));
+            },
             this);
-        this._schedulePolling();
+        this._restartPolling();
 
         Promise.all(loads).then(() => this._render());
     }
@@ -202,28 +206,37 @@ export default class ClaudeUsageExtension extends Extension {
         this._apiError = null;
     }
 
-    _schedulePolling() {
+    _restartPolling() {
         this._stopPolling();
         this._snapshots.api = null;
         this._apiError = null;
         if (this._settings.get_boolean('api-polling')) {
             this._session = new Soup.Session({user_agent: `gnome-claude-usage/${this.metadata.version}`, timeout: 30});
-            this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, this._settings.get_int('api-interval'), () => {
-                this._fetchUsage();
-                return GLib.SOURCE_CONTINUE;
-            });
             this._fetchUsage();
         }
         this._render();
     }
 
     _stopPolling() {
-        if (this._pollId) {
-            GLib.source_remove(this._pollId);
-            this._pollId = 0;
-        }
+        this._clearFetchTimer();
         this._session?.abort();
         this._session = null;
+    }
+
+    _clearFetchTimer() {
+        if (this._pollId)
+            GLib.source_remove(this._pollId);
+        this._pollId = 0;
+    }
+
+    _scheduleFetch(seconds) {
+        this._clearFetchTimer();
+        this._delay = seconds;
+        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
+            this._pollId = 0;
+            this._fetchUsage();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     async _readAccessToken() {
@@ -246,30 +259,43 @@ export default class ClaudeUsageExtension extends Extension {
     }
 
     async _fetchUsage() {
+        this._clearFetchTimer();
         const session = this._session;
+        let message = null;
+        let error = null;
         try {
             const token = await this._readAccessToken();
-            const message = Soup.Message.new('GET', USAGE_URL);
+            if (session !== this._session)
+                return;
+            message = Soup.Message.new('GET', USAGE_URL);
             message.request_headers.append('Authorization', `Bearer ${token}`);
             message.request_headers.append('anthropic-beta', 'oauth-2025-04-20');
             message.request_headers.append('Accept', 'application/json');
             const bytes = await session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, this._cancellable);
             if (session !== this._session)
                 return;
-            const status = message.get_status();
+            // get_status() throws on codes missing from Soup.Status, such as 429.
+            const status = message.status_code;
             if (status !== Soup.Status.OK)
                 throw new Error(`HTTP ${status}`);
             const snapshot = parseApiUsage(JSON.parse(new TextDecoder().decode(bytes.get_data())));
             if (!Object.keys(snapshot.windows).length)
                 throw new Error('unexpected response');
             this._snapshots.api = snapshot;
-            this._apiError = null;
         } catch (e) {
-            if (session !== this._session || e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            if (session !== this._session)
                 return;
-            this._apiError = e.message;
-            console.warn(`claude-usage: usage API request failed: ${e.message}`);
+            error = e.message;
+            if (error !== this._apiError)
+                console.warn(`claude-usage: usage API request failed: ${error}`);
         }
+        this._apiError = error;
+
+        // Login problems never reach the network, so they don't need to back off.
+        const interval = this._settings.get_int('api-interval');
+        this._scheduleFetch(error && message
+            ? backoffSeconds(this._delay ?? interval, interval, message.response_headers.get_one('Retry-After'))
+            : interval);
         this._render();
     }
 

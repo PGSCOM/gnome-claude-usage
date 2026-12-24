@@ -69,7 +69,7 @@ For quicker updates, the extension can ask Anthropic for your usage directly. Th
 gnome-extensions prefs claude-usage@dinomalin
 ```
 
-When enabled, the extension reads the Claude Code login from `~/.claude/.credentials.json` and requests `https://api.anthropic.com/api/oauth/usage` at the interval you choose (2 minutes by default, 1 minute minimum). It never refreshes or writes the login. If the token has expired, open Claude Code once to refresh it. Errors show up at the bottom of the menu.
+When enabled, the extension reads the Claude Code login from `~/.claude/.credentials.json` and requests `https://api.anthropic.com/api/oauth/usage` at the interval you choose (2 minutes by default, 1 minute minimum). It never refreshes or writes the login. If the token has expired, open Claude Code once to refresh it. Errors show up at the bottom of the menu. After a failed request it waits longer before each retry, up to an hour or whatever the server asks for.
 
 This endpoint is undocumented and may change or stop working at any time.
 
