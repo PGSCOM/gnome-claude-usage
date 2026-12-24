@@ -4,7 +4,7 @@ A GNOME Shell extension that shows your Claude plan usage in the top bar.
 
 ![Claude usage in the GNOME top bar](docs/topbar.png)
 
-The first number is your current 5-hour session, the second is your weekly limit. The percentages turn yellow at 75% and red at 90%. Click the indicator to see progress bars and when each limit resets.
+The first number is your current 5-hour session, the second is your weekly limit. The percentages turn yellow at 75% and red at 90%. Click the indicator to see progress bars and when each limit resets. The indicator dims when the data is more than 30 minutes old.
 
 > Unofficial project, not affiliated with or endorsed by Anthropic.
 
@@ -63,13 +63,13 @@ The status line only runs in a terminal `claude` session. The Code tab of Claude
 
 ## Faster updates with the usage API
 
-For quicker updates, the extension can ask Anthropic for your usage directly. This is off by default. Turn it on in the extension's preferences:
+For quicker updates, the extension can ask Anthropic for your usage directly. This is off by default. Turn it on from **Settings** in the indicator's menu, or with:
 
 ```bash
 gnome-extensions prefs claude-usage@dinomalin
 ```
 
-When enabled, the extension reads the Claude Code login from `~/.claude/.credentials.json` and requests `https://api.anthropic.com/api/oauth/usage` at the interval you choose (2 minutes by default, 1 minute minimum). It never refreshes or writes the login. If the token has expired, open Claude Code once to refresh it. Errors show up at the bottom of the menu. After a failed request it waits longer before each retry, up to an hour or whatever the server asks for.
+When enabled, the extension reads the Claude Code login from `~/.claude/.credentials.json` and requests `https://api.anthropic.com/api/oauth/usage` at the interval you choose (2 minutes by default, 1 minute minimum). It never refreshes or writes the login. If the token has expired, open Claude Code once to refresh it. Errors show up at the bottom of the menu. After a failed request it waits longer before each retry, up to an hour or whatever the server asks for. **Refresh now** in the menu asks right away.
 
 This endpoint is undocumented and may change or stop working at any time.
 
