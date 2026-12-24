@@ -1,8 +1,10 @@
 // Pure usage logic, free of gi:// imports so it also runs under Node (see tests/).
 
+const HOUR = 3600 * 1000;
+
 export const WINDOWS = [
-    {key: 'five_hour', title: 'Session (5h)'},
-    {key: 'seven_day', title: 'Weekly (7d)'},
+    {key: 'five_hour', title: 'Session (5h)', length: 5 * HOUR},
+    {key: 'seven_day', title: 'Weekly (7d)', length: 7 * 24 * HOUR},
 ];
 
 function parseTime(value) {
@@ -59,6 +61,14 @@ export function effectivePercent(window, now) {
     if (window.resetsAt !== null && window.resetsAt <= now)
         return 0;
     return window.percent;
+}
+
+// Milliseconds since the window started, or null when that can't be known.
+export function elapsedTime(window, length, now) {
+    if (window.resetsAt === null || window.resetsAt <= now)
+        return null;
+    const elapsed = length - (window.resetsAt - now);
+    return elapsed >= 0 ? elapsed : null;
 }
 
 // Takes each window from the newest snapshot that has it. Desktop samples have

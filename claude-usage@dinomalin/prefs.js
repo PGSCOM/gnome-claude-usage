@@ -8,6 +8,14 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         window._settings = this.getSettings();
 
+        const display = new Adw.PreferencesGroup({title: 'Display'});
+        const showNow = new Adw.SwitchRow({
+            title: 'Show the current time on the bars',
+            subtitle: 'Marks how much of the session and the week has passed',
+        });
+        window._settings.bind('show-now', showNow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        display.add(showNow);
+
         const group = new Adw.PreferencesGroup({
             title: 'Anthropic API',
             description: 'Reads your Claude Code login from ~/.claude/.credentials.json and asks Anthropic for your usage. ' +
@@ -31,6 +39,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         group.add(interval);
 
         const page = new Adw.PreferencesPage();
+        page.add(display);
         page.add(group);
         window.add(page);
     }
